@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>LAMFUN</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+  .card { background: white; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+</style>
+</head>
+<body class="bg-gradient-to-br from-amber-50 to-orange-50 min-h-screen">
+<div id="app" class="max-w-md mx-auto p-4 pb-24"></div>
+
+<script>
+const SUPABASE_URL = 'https://mrbnbyhtvaiodlbotmcl.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1yYm5ieWh0dmFpb2RsYm90bWNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgxMTg5NzgsImV4cCI6MjExMzY5NDk3OH0.Iuh1w-JUm_woaBLEtr6_375w_yNCZcnAdVNmASqZq-w';
+const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let currentView = 'login';
+let currentEmp = null;
+
+function money(n) { return '$' + Number(n||0).toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+
+async function loadSettings() {
+  const { data } = await supabase.from('settings').select('*').eq('id', 1).single();
+  return data || { total_fund: 0, current_percent: 2.5, admin_password: 'admin123' };
+}
+
+async function render() {
+  const app = document.getElementById('app');
+  const settings = await loadSettings();
+
+  if (currentView === 'login') {
+    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    app.innerHTML = `
+      <div class="text-center pt-12">
+        <div class="text-6xl mb-3">🎉</div>
+        <h1 class="text-3xl font-bold text-amber-800">LAMFUN</h1>
+        <p class="text-amber-600 mb-8">Fund & Fun for Everyone</p>
+        <div class="card p-6">
+          <p class="text-sm text-gray-500 mb-3">Select your name</p>
+          <select id="empSelect" class="w-full border rounded-xl px-4 py-3 mb-4 text-lg bg-white">
+            <option value="">-- Choose your name --</option>
+            ${(employees||[]).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+          </select>
+          <button onclick="loginEmployee()" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Enter as Employee</button>
+          <div class="mt-8 pt-6 border-t">
+            <input id="adminPass" type="password" placeholder="Admin password" class="w-full border rounded-xl px-4 py-3 mb-3">
+            <button onclick="loginAdmin()" class="w-full bg-gray-800 text-white py-3 rounded-xl font-semibold">Admin Login</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  else if (currentView === 'employee' && currentEmp) {
+    const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', currentEmp.id).eq('status', 'approved');
+    const weeks = (subs||[]).length;
+    const myContrib = (subs||[]).reduce((sum, s) => sum + (s.approved_amount * settings.current_percent / 100), 0);
+    const pct = settings.total_fund > 0 ? (myContrib / settings.total_fund * 100).toFixed(1) : '0.0';
+
+    app.innerHTML = `
+      <div class="flex justify-between items-center mb-5">
+        <div>
+          <h1 class="text-2xl font-bold text-amber-800">LAMFUN 🎉</h1>
+          <p class="text-sm text-amber-600">Hi, ${currentEmp.name}</p>
+        </div>
+        <button onclick="logout()" class="text-sm text-gray-500">Logout</button>
+      </div>
+      <div class="card p-6 mb-4 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
+        <p class="text-sm opacity-90">Total Fund</p>
+        <p class="text-4xl font-bold mt-1">${money(settings.total_fund)}</p>
+        <p class="text-sm mt-2">Your share: ${pct}%</p>
+      </div>
+      <div class="card p-5 mb-4">
+        <p class="text-sm text-gray-500">Weeks participated</p>
+        <p class="text-2xl font-semibold">${weeks}</p>
+        <p class="text-xs mt-1 ${weeks>=12?'text-green-600':'text-amber-600'}">
+          ${weeks>=12 ? 'Eligible for next unlock' : 'Need 12 weeks to unlock'}
+        </p>
+      </div>
+      <div class="card p-5">
+        <h3 class="font-semibold mb-3">Submit This Week's Commission</h3>
+        <input id="amt" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-4 py-3 mb-3 text-lg">
+        <button onclick="submitComm()" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Submit to Admin</button>
+      </div>`;
+  }
+  else if (currentView === 'admin') {
+    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    const { data: pending } = await supabase.from('submissions').select('*, employees(name)').eq('status', 'pending');
+
+    app.innerHTML = `
+      <div class="flex justify-between items-center mb-4">
+        <h1 class="text-2xl font-bold text-amber-800">LAMFUN Admin</h1>
+        <button onclick="logout()" class="text-sm text-gray-500">Logout</button>
+      </div>
+      <div class="card p-5 mb-4 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
+        <p class="text-sm opacity-90">Total Fund</p>
+        <p class="text-4xl font-bold">${money(settings.total_fund)}</p>
+      </div>
+      <div class="card p-4 mb-4">
+        <div class="flex justify-between items-center text-sm">
+          <span>Hidden % this week</span>
+          <div class="flex gap-2">
+            <input id="pct" type="number" step="0.1" value="${settings.current_percent}" class="w-20 border rounded px-2 py-1 text-right">
+            <button onclick="savePct()" class="bg-gray-800 text-white px-3 py-1 rounded text-xs">Save</button>
+          </div>
+        </div>
+      </div>
+      <div class="card p-4 mb-4">
+        <h3 class="font-semibold mb-2">Pending</h3>
+        ${(pending||[]).length ? (pending||[]).map(s => `
+          <div class="bg-amber-50 p-3 rounded-xl mb-2">
+            <div class="flex justify-between text-sm"><span>${s.employees?.name}</span><span>${money(s.amount)}</span></div>
+            <div class="flex gap-2 mt-2">
+              <button onclick="approve('${s.id}', ${s.amount})" class="flex-1 bg-green-500 text-white text-xs py-1.5 rounded-lg">Approve</button>
+              <button onclick="adjust('${s.id}')" class="flex-1 bg-blue-500 text-white text-xs py-1.5 rounded-lg">Adjust</button>
+            </div>
+          </div>`).join('') : '<p class="text-sm text-gray-400 text-center py-3">No pending</p>'}
+      </div>
+      <div class="card p-4 mb-4">
+        <h3 class="font-semibold mb-2">Employees</h3>
+        ${(employees||[]).map(e => `
+          <div class="flex justify-between items-center py-2 border-b text-sm">
+            <div class="font-medium">${e.name}</div>
+            <button onclick="manual('${e.id}')" class="text-xs text-blue-500">Manual</button>
+          </div>`).join('') || '<p class="text-sm text-gray-400">None yet</p>'}
+        <button onclick="addEmp()" class="w-full mt-3 border-2 border-dashed border-amber-300 text-amber-600 py-2 rounded-xl text-sm">+ Add Employee</button>
+      </div>
+      <div class="card p-4">
+        <button onclick="changePassword()" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Password</button>
+        <button onclick="doUnlock()" class="w-full bg-purple-600 text-white py-3 rounded-xl font-semibold">Run 50% Unlock</button>
+      </div>`;
+  }
+}
+
+async function loginEmployee() {
+  const id = document.getElementById('empSelect').value;
+  if (!id) return alert('Select your name');
+  const { data } = await supabase.from('employees').select('*').eq('id', id).single();
+  currentEmp = data;
+  currentView = 'employee';
+  render();
+}
+
+async function loginAdmin() {
+  const pass = document.getElementById('adminPass').value;
+  const settings = await loadSettings();
+  if (pass === settings.admin_password) {
+    currentView = 'admin';
+    render();
+  } else alert('Wrong password');
+}
+
+function logout() { currentView = 'login'; currentEmp = null; render(); }
+
+async function submitComm() {
+  const amt = parseFloat(document.getElementById('amt').value);
+  if (!amt || amt <= 0) return alert('Enter valid amount');
+  await supabase.from('submissions').insert({ employee_id: currentEmp.id, amount: amt });
+  alert('Submitted!');
+  render();
+}
+
+async function approve(id, amount) {
+  const settings = await loadSettings();
+  await supabase.from('submissions').update({ status: 'approved', approved_amount: amount }).eq('id', id);
+  const add = amount * settings.current_percent / 100;
+  await supabase.from('settings').update({ total_fund: settings.total_fund + add }).eq('id', 1);
+  render();
+}
+
+async function adjust(id) {
+  const n = prompt('Correct amount:');
+  if (n && !isNaN(n)) {
+    const settings = await loadSettings();
+    await supabase.from('submissions').update({ status: 'approved', approved_amount: parseFloat(n) }).eq('id', id);
+    const add = parseFloat(n) * settings.current_percent / 100;
+    await supabase.from('settings').update({ total_fund: settings.total_fund + add }).eq('id', 1);
+    render();
+  }
+}
+
+async function manual(empId) {
+  const n = prompt('Manual commission:');
+  if (n && !isNaN(n)) {
+    const settings = await loadSettings();
+    await supabase.from('submissions').insert({ employee_id: empId, amount: parseFloat(n), approved_amount: parseFloat(n), status: 'approved' });
+    const add = parseFloat(n) * settings.current_percent / 100;
+    await supabase.from('settings').update({ total_fund: settings.total_fund + add }).eq('id', 1);
+    render();
+  }
+}
+
+async function savePct() {
+  const p = parseFloat(document.getElementById('pct').value);
+  if (p > 0) {
+    await supabase.from('settings').update({ current_percent: p }).eq('id', 1);
+    alert('Updated');
+    render();
+  }
+}
+
+async function addEmp() {
+  const name = prompt('Employee name:');
+  if (name) {
+    await supabase.from('employees').insert({ name: name.trim() });
+    render();
+  }
+}
+
+async function changePassword() {
+  const settings = await loadSettings();
+  const old = prompt('Current password:');
+  if (old !== settings.admin_password) return alert('Wrong');
+  const nw = prompt('New password:');
+  if (nw) {
+    await supabase.from('settings').update({ admin_password: nw }).eq('id', 1);
+    alert('Password changed');
+  }
+}
+
+async function doUnlock() {
+  if (!confirm('Run 50% unlock?')) return;
+  const settings = await loadSettings();
+  await supabase.from('settings').update({ total_fund: settings.total_fund * 0.5 }).eq('id', 1);
+  alert('50% unlocked. Remaining fund stays.');
+  render();
+}
+
+render();
+</script>
+</body>
+</html>
