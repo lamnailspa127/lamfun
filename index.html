@@ -8,7 +8,11 @@
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #fffbeb; }
   .card { background: white; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
-  input[type="date"] { min-height: 48px; }
+  input[type="date"] {
+    height: 44px;
+    text-align: center;
+    font-size: 16px;
+  }
 </style>
 </head>
 <body>
@@ -200,7 +204,9 @@ async function render() {
           ${(allEmps || []).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
         </select>
         <input id="manualAmount" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
-        <input id="manualDate" type="date" class="w-full border-2 border-gray-200 rounded-xl px-4 py-3 mb-3 text-base bg-white">
+        <div class="flex justify-center mb-3">
+          <input id="manualDate" type="date" class="border rounded-xl px-4 py-2 text-sm bg-white" style="width: 180px; text-align: center;">
+        </div>
         <button id="addManualBtn" class="w-full bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold">Add Commission</button>
       </div>
 
