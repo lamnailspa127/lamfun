@@ -39,6 +39,21 @@ async function loadSettings() {
   }
 }
 
+async function getEmployeeStats() {
+  const { data: employees } = await supabase.from('employees').select('*').order('name');
+  const { data: submissions } = await supabase.from('submissions').select('*').eq('status', 'approved');
+  const settings = await loadSettings();
+  
+  const stats = (employees || []).map(emp => {
+    const empSubs = (submissions || []).filter(s => s.employee_id === emp.id);
+    const weeks = empSubs.length;
+    const contribution = empSubs.reduce((sum, s) => sum + (Number(s.approved_amount || 0) * settings.current_percent / 100), 0);
+    const percent = settings.total_fund > 0 ? (contribution / settings.total_fund * 100) : 0;
+    return { ...emp, weeks, contribution, percent };
+  });
+  return { stats, settings };
+}
+
 async function render() {
   const app = document.getElementById('app');
   const settings = await loadSettings();
@@ -49,7 +64,8 @@ async function render() {
       <div class="text-center pt-12">
         <div class="text-6xl mb-3">🎉</div>
         <h1 class="text-3xl font-bold text-amber-800">LAMFUN</h1>
-        <p class="text-amber-600 mb-8">Fund & Fun for Everyone</p>
+        <p class="text-amber-600 mb-2">Fund & Fun for Everyone</p>
+        <p class="text-xs text-amber-500 mb-6">Unlock dates: Oct 17 & Mar 14</p>
         <div class="card p-6">
           <p class="text-sm text-gray-500 mb-3">Select your name</p>
           <select id="empSelect" class="w-full border rounded-xl px-4 py-3 mb-4 text-lg">
@@ -68,7 +84,7 @@ async function render() {
   } else if (currentView === 'employee' && currentEmp) {
     const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', currentEmp.id).eq('status', 'approved');
     const weeks = (subs || []).length;
-    const myContrib = (subs || []).reduce((sum, s) => sum + ((s.approved_amount || 0) * settings.current_percent / 100), 0);
+    const myContrib = (subs || []).reduce((sum, s) => sum + (Number(s.approved_amount || 0) * settings.current_percent / 100), 0);
     const pct = settings.total_fund > 0 ? (myContrib / settings.total_fund * 100).toFixed(1) : '0.0';
 
     app.innerHTML = `
@@ -91,6 +107,9 @@ async function render() {
           ${weeks >= 12 ? 'Eligible for next unlock' : 'Need 12 weeks to unlock'}
         </p>
       </div>
+      <div class="card p-4 mb-4 bg-amber-50 text-center">
+        <p class="text-xs text-amber-700">Next unlock dates: <strong>October 17</strong> and <strong>March 14</strong></p>
+      </div>
       <div class="card p-5">
         <h3 class="font-semibold mb-3">Submit This Week's Commission</h3>
         <input id="amt" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-4 py-3 mb-3 text-lg">
@@ -99,7 +118,7 @@ async function render() {
     document.getElementById('logoutBtn').onclick = logout;
     document.getElementById('submitBtn').onclick = submitComm;
   } else if (currentView === 'admin') {
-    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    const { stats, settings: s } = await getEmployeeStats();
     const { data: pending } = await supabase.from('submissions').select('*, employees(name)').eq('status', 'pending');
 
     app.innerHTML = `
@@ -109,54 +128,67 @@ async function render() {
       </div>
       <div class="card p-5 mb-4 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
         <p class="text-sm opacity-90">Total Fund</p>
-        <p class="text-4xl font-bold">${money(settings.total_fund)}</p>
+        <p class="text-4xl font-bold">${money(s.total_fund)}</p>
       </div>
       <div class="card p-4 mb-4">
         <div class="flex justify-between items-center text-sm">
           <span>Hidden % this week</span>
           <div class="flex gap-2">
-            <input id="pct" type="number" step="0.1" value="${settings.current_percent}" class="w-20 border rounded px-2 py-1 text-right">
+            <input id="pct" type="number" step="0.1" value="${s.current_percent}" class="w-20 border rounded px-2 py-1 text-right">
             <button id="savePctBtn" class="bg-gray-800 text-white px-3 py-1 rounded text-xs">Save</button>
           </div>
         </div>
       </div>
       <div class="card p-4 mb-4">
-        <h3 class="font-semibold mb-2">Pending</h3>
+        <h3 class="font-semibold mb-2">Pending Submissions</h3>
         <div id="pendingList">
-          ${(pending || []).map(s => `
+          ${(pending || []).map(sub => `
             <div class="bg-amber-50 p-3 rounded-xl mb-2">
-              <div class="flex justify-between text-sm"><span>${s.employees?.name || 'Unknown'}</span><span>${money(s.amount)}</span></div>
+              <div class="flex justify-between text-sm"><span>${sub.employees?.name || 'Unknown'}</span><span>${money(sub.amount)}</span></div>
               <div class="flex gap-2 mt-2">
-                <button class="approveBtn flex-1 bg-green-500 text-white text-xs py-1.5 rounded-lg" data-id="${s.id}" data-amt="${s.amount}">Approve</button>
-                <button class="adjustBtn flex-1 bg-blue-500 text-white text-xs py-1.5 rounded-lg" data-id="${s.id}">Adjust</button>
+                <button class="approveBtn flex-1 bg-green-500 text-white text-xs py-1.5 rounded-lg" data-id="${sub.id}" data-amt="${sub.amount}">Approve</button>
+                <button class="adjustBtn flex-1 bg-blue-500 text-white text-xs py-1.5 rounded-lg" data-id="${sub.id}">Adjust</button>
               </div>
             </div>`).join('') || '<p class="text-sm text-gray-400 text-center py-3">No pending</p>'}
         </div>
       </div>
       <div class="card p-4 mb-4">
-        <h3 class="font-semibold mb-2">Employees</h3>
-        <div id="empList">
-          ${(employees || []).map(e => `
-            <div class="flex justify-between items-center py-2 border-b text-sm">
-              <div class="font-medium">${e.name}</div>
-              <button class="manualBtn text-xs text-blue-500" data-id="${e.id}">Manual</button>
-            </div>`).join('') || '<p class="text-sm text-gray-400">None yet</p>'}
+        <h3 class="font-semibold mb-3">Staff Contributions</h3>
+        <div id="empList" class="space-y-2">
+          ${stats.map(e => `
+            <div class="border rounded-xl p-3 text-sm">
+              <div class="flex justify-between items-start">
+                <div>
+                  <div class="font-medium">${e.name}</div>
+                  <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}%</div>
+                </div>
+                <div class="text-right">
+                  <div class="font-semibold">${money(e.contribution)}</div>
+                  <div class="flex gap-1 mt-1 justify-end">
+                    <button class="editBtn text-xs text-blue-500" data-id="${e.id}" data-name="${e.name}">Edit</button>
+                    <button class="delBtn text-xs text-red-500" data-id="${e.id}" data-contrib="${e.contribution}">Delete</button>
+                  </div>
+                </div>
+              </div>
+              <button class="manualBtn text-xs text-blue-500 mt-1" data-id="${e.id}">+ Manual entry</button>
+            </div>`).join('') || '<p class="text-sm text-gray-400">No staff yet</p>'}
         </div>
         <div class="mt-3 flex gap-2">
-          <input id="newEmpName" placeholder="New employee name" class="flex-1 border rounded-xl px-3 py-2 text-sm">
+          <input id="newEmpName" placeholder="New staff name" class="flex-1 border rounded-xl px-3 py-2 text-sm">
           <button id="addEmpBtn" class="bg-amber-500 text-white px-4 py-2 rounded-xl text-sm font-semibold">Add</button>
         </div>
       </div>
       <div class="card p-4">
         <button id="changePassBtn" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Password</button>
         <button id="unlockBtn" class="w-full bg-purple-600 text-white py-3 rounded-xl font-semibold">Run 50% Unlock</button>
+        <p class="text-xs text-center text-gray-400 mt-2">Shows qualified staff (≥12 weeks) and amounts</p>
       </div>`;
 
     document.getElementById('logoutBtn').onclick = logout;
     document.getElementById('savePctBtn').onclick = savePct;
     document.getElementById('addEmpBtn').onclick = addEmp;
     document.getElementById('changePassBtn').onclick = changePassword;
-    document.getElementById('unlockBtn').onclick = doUnlock;
+    document.getElementById('unlockBtn').onclick = showUnlock;
 
     document.querySelectorAll('.approveBtn').forEach(btn => {
       btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
@@ -166,6 +198,51 @@ async function render() {
     });
     document.querySelectorAll('.manualBtn').forEach(btn => {
       btn.onclick = () => manual(btn.dataset.id);
+    });
+    document.querySelectorAll('.editBtn').forEach(btn => {
+      btn.onclick = () => editName(btn.dataset.id, btn.dataset.name);
+    });
+    document.querySelectorAll('.delBtn').forEach(btn => {
+      btn.onclick = () => deleteStaff(btn.dataset.id, parseFloat(btn.dataset.contrib));
+    });
+  } else if (currentView === 'unlock') {
+    const { stats, settings: s } = await getEmployeeStats();
+    const qualified = stats.filter(e => e.weeks >= 12 && e.contribution > 0);
+    const totalQualified = qualified.reduce((sum, e) => sum + e.contribution, 0);
+    const unlockPool = Number(s.total_fund) * 0.5;
+
+    app.innerHTML = `
+      <div class="flex justify-between items-center mb-4">
+        <h1 class="text-xl font-bold text-amber-800">50% Unlock</h1>
+        <button id="backBtn" class="text-sm text-gray-500">Back</button>
+      </div>
+      <div class="card p-4 mb-4 text-center bg-purple-50">
+        <p class="text-sm">Unlock pool (50%)</p>
+        <p class="text-2xl font-bold text-purple-700">${money(unlockPool)}</p>
+        <p class="text-xs text-gray-500 mt-1">Only staff with ≥12 weeks</p>
+      </div>
+      <div class="space-y-2 mb-4">
+        ${qualified.length ? qualified.map(e => {
+          const share = totalQualified > 0 ? (e.contribution / totalQualified) * unlockPool : 0;
+          return `
+            <div class="card p-3 flex justify-between items-center">
+              <div>
+                <div class="font-medium">${e.name}</div>
+                <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}%</div>
+              </div>
+              <div class="text-right">
+                <div class="font-semibold text-green-600">${money(share)}</div>
+                <button class="payBtn text-xs bg-green-500 text-white px-3 py-1 rounded mt-1" data-id="${e.id}" data-share="${share}">Approve & Pay</button>
+              </div>
+            </div>`;
+        }).join('') : '<p class="text-center text-gray-400 py-6">No qualified staff yet</p>'}
+      </div>
+      <button id="backBtn2" class="w-full border py-2 rounded-xl text-sm">Back to Admin</button>`;
+
+    document.getElementById('backBtn').onclick = () => { currentView = 'admin'; render(); };
+    document.getElementById('backBtn2').onclick = () => { currentView = 'admin'; render(); };
+    document.querySelectorAll('.payBtn').forEach(btn => {
+      btn.onclick = () => payStaff(btn.dataset.id, parseFloat(btn.dataset.share));
     });
   }
 }
@@ -263,6 +340,25 @@ async function addEmp() {
   }
 }
 
+async function editName(id, oldName) {
+  const newName = prompt('Edit name:', oldName);
+  if (newName && newName.trim() && newName.trim() !== oldName) {
+    const { error } = await supabase.from('employees').update({ name: newName.trim() }).eq('id', id);
+    if (error) alert('Error: ' + error.message);
+    else render();
+  }
+}
+
+async function deleteStaff(id, contribution) {
+  if (!confirm('Delete this staff? Their contribution will be removed from the fund.')) return;
+  const settings = await loadSettings();
+  const newTotal = Math.max(0, Number(settings.total_fund) - contribution);
+  await supabase.from('settings').update({ total_fund: newTotal }).eq('id', 1);
+  await supabase.from('submissions').delete().eq('employee_id', id);
+  await supabase.from('employees').delete().eq('id', id);
+  render();
+}
+
 async function changePassword() {
   const settings = await loadSettings();
   const oldPass = prompt('Current password:');
@@ -274,11 +370,18 @@ async function changePassword() {
   }
 }
 
-async function doUnlock() {
-  if (!confirm('Unlock 50% of the fund?')) return;
+function showUnlock() {
+  currentView = 'unlock';
+  render();
+}
+
+async function payStaff(empId, share) {
+  if (!confirm(`Pay ${money(share)} and deduct from fund?`)) return;
   const settings = await loadSettings();
-  await supabase.from('settings').update({ total_fund: Number(settings.total_fund) * 0.5 }).eq('id', 1);
-  alert('50% unlocked. Remaining amount stays in the fund.');
+  const newTotal = Math.max(0, Number(settings.total_fund) - share);
+  await supabase.from('settings').update({ total_fund: newTotal }).eq('id', 1);
+  alert('Paid and deducted from fund.');
+  currentView = 'admin';
   render();
 }
 
