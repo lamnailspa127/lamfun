@@ -26,6 +26,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 let currentView = 'login';
 let currentEmp = null;
 let viewingStaffId = null;
+let pendingEmpId = null;
 
 function money(n) {
   return '$' + Number(n || 0).toLocaleString('en-CA', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -77,7 +78,7 @@ async function render() {
   const settings = await loadSettings();
 
   if (currentView === 'login') {
-    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    const { data: employees } = await supabase.from('employees').select('id, name').order('name');
     app.innerHTML = `
       <div class="text-center pt-12">
         <div class="text-6xl mb-3">🎉</div>
@@ -90,15 +91,41 @@ async function render() {
             <option value="">-- Choose your name --</option>
             ${(employees || []).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
           </select>
-          <button id="empBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Enter as Employee</button>
+          <button id="empBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Continue</button>
           <div class="mt-8 pt-6 border-t">
             <input id="adminPass" type="password" placeholder="Admin password" class="w-full border rounded-xl px-4 py-3 mb-3">
             <button id="adminBtn" class="w-full bg-gray-800 text-white py-3 rounded-xl font-semibold">Admin Login</button>
           </div>
         </div>
       </div>`;
-    document.getElementById('empBtn').onclick = loginEmployee;
+    document.getElementById('empBtn').onclick = startEmployeeLogin;
     document.getElementById('adminBtn').onclick = loginAdmin;
+  } else if (currentView === 'setPassword') {
+    app.innerHTML = `
+      <div class="text-center pt-12">
+        <h2 class="text-2xl font-bold text-amber-800 mb-2">Create Your Password</h2>
+        <p class="text-sm text-gray-500 mb-6">This keeps your data private</p>
+        <div class="card p-6">
+          <input id="newPass" type="password" placeholder="Create password" class="w-full border rounded-xl px-4 py-3 mb-3">
+          <input id="confirmPass" type="password" placeholder="Confirm password" class="w-full border rounded-xl px-4 py-3 mb-4">
+          <button id="savePassBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Save Password</button>
+          <button id="backLogin" class="w-full mt-3 text-sm text-gray-500">Back</button>
+        </div>
+      </div>`;
+    document.getElementById('savePassBtn').onclick = saveNewPassword;
+    document.getElementById('backLogin').onclick = () => { currentView = 'login'; render(); };
+  } else if (currentView === 'enterPassword') {
+    app.innerHTML = `
+      <div class="text-center pt-12">
+        <h2 class="text-2xl font-bold text-amber-800 mb-6">Enter Password</h2>
+        <div class="card p-6">
+          <input id="empPass" type="password" placeholder="Your password" class="w-full border rounded-xl px-4 py-3 mb-4">
+          <button id="loginEmpBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Login</button>
+          <button id="backLogin" class="w-full mt-3 text-sm text-gray-500">Back</button>
+        </div>
+      </div>`;
+    document.getElementById('loginEmpBtn').onclick = checkEmployeePassword;
+    document.getElementById('backLogin').onclick = () => { currentView = 'login'; render(); };
   } else if (currentView === 'employee' && currentEmp) {
     const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', currentEmp.id).eq('status', 'approved').order('created_at', { ascending: true });
     const weeks = (subs || []).length;
@@ -177,13 +204,16 @@ async function render() {
         <h3 class="font-semibold mb-3">Staff</h3>
         <div class="space-y-2">
           ${stats.map(e => `
-            <div class="border rounded-xl p-3 text-sm cursor-pointer hover:bg-amber-50 staff-row" data-id="${e.id}">
-              <div class="flex justify-between items-center">
+            <div class="border rounded-xl p-3 text-sm">
+              <div class="flex justify-between items-center cursor-pointer staff-row" data-id="${e.id}">
                 <div>
                   <div class="font-medium">${e.name}</div>
                   <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}% • Started ${e.startDate ? formatDate(e.startDate) : '—'}</div>
                 </div>
                 <div class="font-semibold">${money(e.contribution)}</div>
+              </div>
+              <div class="mt-2 text-right">
+                <button class="resetPass text-xs text-orange-500" data-id="${e.id}" data-name="${e.name}">Reset Password</button>
               </div>
             </div>`).join('') || '<p class="text-sm text-gray-400">No staff yet</p>'}
         </div>
@@ -193,7 +223,7 @@ async function render() {
         </div>
       </div>
       <div class="card p-4">
-        <button id="changePassBtn" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Password</button>
+        <button id="changePassBtn" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Admin Password</button>
         <button id="unlockBtn" class="w-full bg-purple-600 text-white py-3 rounded-xl font-semibold">Run 50% Unlock</button>
       </div>`;
 
@@ -212,6 +242,9 @@ async function render() {
     document.querySelectorAll('.staff-row').forEach(row => {
       row.onclick = () => { viewingStaffId = row.dataset.id; currentView = 'staffDetail'; render(); };
     });
+    document.querySelectorAll('.resetPass').forEach(btn => {
+      btn.onclick = (e) => { e.stopPropagation(); resetStaffPassword(btn.dataset.id, btn.dataset.name); };
+    });
   } else if (currentView === 'staffDetail' && viewingStaffId) {
     const { data: emp } = await supabase.from('employees').select('*').eq('id', viewingStaffId).single();
     const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', viewingStaffId).eq('status', 'approved').order('created_at', { ascending: false });
@@ -226,6 +259,9 @@ async function render() {
         <p class="text-sm text-gray-500">Total contribution</p>
         <p class="text-2xl font-bold">${money((subs||[]).reduce((s, x) => s + Number(x.approved_amount||0) * settingsNow.current_percent / 100, 0))}</p>
         <p class="text-xs text-gray-400">${(subs||[]).length} weeks</p>
+      </div>
+      <div class="mb-4 text-center">
+        <button id="resetHere" class="text-sm text-orange-500 underline">Reset this staff's password</button>
       </div>
       <div class="space-y-2">
         ${(subs || []).map(sub => `
@@ -247,6 +283,7 @@ async function render() {
       </div>`;
 
     document.getElementById('backBtn').onclick = () => { currentView = 'admin'; viewingStaffId = null; render(); };
+    document.getElementById('resetHere').onclick = () => resetStaffPassword(viewingStaffId, emp?.name);
     document.querySelectorAll('.editWeek').forEach(btn => {
       btn.onclick = () => editWeek(btn.dataset.id, parseFloat(btn.dataset.amt));
     });
@@ -295,13 +332,44 @@ async function render() {
   }
 }
 
-async function loginEmployee() {
+async function startEmployeeLogin() {
   const id = document.getElementById('empSelect').value;
   if (!id) return alert('Please select your name');
-  const { data } = await supabase.from('employees').select('*').eq('id', id).single();
+  const { data } = await supabase.from('employees').select('id, name, password').eq('id', id).single();
+  pendingEmpId = id;
+  if (!data.password) {
+    currentView = 'setPassword';
+  } else {
+    currentView = 'enterPassword';
+  }
+  render();
+}
+
+async function saveNewPassword() {
+  const p1 = document.getElementById('newPass').value;
+  const p2 = document.getElementById('confirmPass').value;
+  if (!p1 || p1.length < 4) return alert('Password must be at least 4 characters');
+  if (p1 !== p2) return alert('Passwords do not match');
+  const { error } = await supabase.from('employees').update({ password: p1 }).eq('id', pendingEmpId);
+  if (error) return alert('Error saving password');
+  const { data } = await supabase.from('employees').select('*').eq('id', pendingEmpId).single();
   currentEmp = data;
   currentView = 'employee';
+  pendingEmpId = null;
   render();
+}
+
+async function checkEmployeePassword() {
+  const pass = document.getElementById('empPass').value;
+  const { data } = await supabase.from('employees').select('*').eq('id', pendingEmpId).single();
+  if (data.password === pass) {
+    currentEmp = data;
+    currentView = 'employee';
+    pendingEmpId = null;
+    render();
+  } else {
+    alert('Wrong password');
+  }
 }
 
 async function loginAdmin() {
@@ -317,6 +385,7 @@ function logout() {
   currentView = 'login';
   currentEmp = null;
   viewingStaffId = null;
+  pendingEmpId = null;
   render();
 }
 
@@ -366,6 +435,14 @@ async function addEmp() {
   else { input.value = ''; render(); }
 }
 
+async function resetStaffPassword(id, name) {
+  if (!confirm(`Reset password for ${name}? They will create a new one next login.`)) return;
+  const { error } = await supabase.from('employees').update({ password: null }).eq('id', id);
+  if (error) alert('Error resetting password');
+  else alert('Password reset. Staff will create a new one next time.');
+  render();
+}
+
 async function editWeek(subId, oldAmount) {
   const n = prompt('New commission amount:', oldAmount);
   if (n && !isNaN(n)) {
@@ -389,12 +466,12 @@ async function deleteWeek(subId, amount) {
 
 async function changePassword() {
   const settings = await loadSettings();
-  const oldPass = prompt('Current password:');
+  const oldPass = prompt('Current admin password:');
   if (oldPass !== settings.admin_password) return alert('Wrong password');
-  const newPass = prompt('New password:');
+  const newPass = prompt('New admin password:');
   if (newPass) {
     await supabase.from('settings').update({ admin_password: newPass }).eq('id', 1);
-    alert('Password changed');
+    alert('Admin password changed');
   }
 }
 
