@@ -170,6 +170,7 @@ async function render() {
   } else if (currentView === 'admin') {
     const { stats, settings: s } = await getEmployeeStats();
     const { data: pending } = await supabase.from('submissions').select('*, employees(name)').eq('status', 'pending');
+    const { data: allEmps } = await supabase.from('employees').select('id, name').order('name');
 
     app.innerHTML = `
       <div class="flex justify-between items-center mb-4">
@@ -189,6 +190,19 @@ async function render() {
           </div>
         </div>
       </div>
+
+      <!-- Manual Commission Entry -->
+      <div class="card p-4 mb-4 bg-blue-50">
+        <h3 class="font-semibold mb-3 text-blue-800">Add Commission Manually</h3>
+        <select id="manualStaff" class="w-full border rounded-xl px-3 py-2 mb-2 text-sm">
+          <option value="">Select staff</option>
+          ${(allEmps || []).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+        </select>
+        <input id="manualAmount" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-3 py-2 mb-2 text-sm">
+        <input id="manualDate" type="date" class="w-full border rounded-xl px-3 py-2 mb-3 text-sm">
+        <button id="addManualBtn" class="w-full bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold">Add Commission</button>
+      </div>
+
       <div class="card p-4 mb-4">
         <h3 class="font-semibold mb-2">Pending Submissions</h3>
         ${(pending || []).map(sub => `
@@ -232,6 +246,7 @@ async function render() {
     document.getElementById('addEmpBtn').onclick = addEmp;
     document.getElementById('changePassBtn').onclick = changePassword;
     document.getElementById('unlockBtn').onclick = showUnlock;
+    document.getElementById('addManualBtn').onclick = addManualCommission;
 
     document.querySelectorAll('.approveBtn').forEach(btn => {
       btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
@@ -394,6 +409,36 @@ async function submitComm() {
   if (!amt || amt <= 0) return alert('Enter a valid amount');
   await supabase.from('submissions').insert({ employee_id: currentEmp.id, amount: amt, status: 'pending' });
   alert('Submitted to admin!');
+  render();
+}
+
+async function addManualCommission() {
+  const staffId = document.getElementById('manualStaff').value;
+  const amount = parseFloat(document.getElementById('manualAmount').value);
+  const date = document.getElementById('manualDate').value;
+  if (!staffId) return alert('Select a staff');
+  if (!amount || amount <= 0) return alert('Enter a valid amount');
+  if (!date) return alert('Select a date');
+
+  const settings = await loadSettings();
+  const createdAt = new Date(date).toISOString();
+
+  const { error } = await supabase.from('submissions').insert({
+    employee_id: staffId,
+    amount: amount,
+    approved_amount: amount,
+    status: 'approved',
+    created_at: createdAt
+  });
+
+  if (error) return alert('Error: ' + error.message);
+
+  const add = amount * (settings.current_percent / 100);
+  await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + add }).eq('id', 1);
+
+  alert('Commission added successfully!');
+  document.getElementById('manualAmount').value = '';
+  document.getElementById('manualDate').value = '';
   render();
 }
 
