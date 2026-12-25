@@ -110,6 +110,13 @@ async function render() {
         <p class="text-4xl font-bold">${money(s.total_fund)}</p>
       </div>
 
+      <!-- Withdraw -->
+      <div class="card p-4 mb-4 bg-red-50">
+        <h3 class="font-semibold mb-2 text-red-800">Withdraw from Fund</h3>
+        <input id="withdrawAmount" type="number" placeholder="Amount to withdraw (CAD)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
+        <button id="withdrawBtn" class="w-full bg-red-600 text-white py-2.5 rounded-xl text-sm font-semibold">Withdraw</button>
+      </div>
+
       <div class="card p-4 mb-4">
         <button id="openReportBtn" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-white py-4 rounded-xl font-semibold text-lg">
           Open Team Report
@@ -182,6 +189,7 @@ async function render() {
     document.getElementById('unlockBtn').onclick = showUnlock;
     document.getElementById('addManualBtn').onclick = addManualCommission;
     document.getElementById('openReportBtn').onclick = () => { currentView = 'report'; render(); };
+    document.getElementById('withdrawBtn').onclick = withdrawFromFund;
 
     document.querySelectorAll('.approveBtn').forEach(btn => {
       btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
@@ -351,6 +359,20 @@ async function loginAdmin() {
 function logout() {
   currentView = 'login';
   viewingStaffId = null;
+  render();
+}
+
+async function withdrawFromFund() {
+  const amount = parseFloat(document.getElementById('withdrawAmount').value);
+  if (!amount || amount <= 0) return alert('Enter a valid amount');
+  const settings = await loadSettings();
+  if (amount > Number(settings.total_fund)) return alert('Not enough in fund');
+  if (!confirm(`Withdraw ${money(amount)} from the fund?`)) return;
+
+  const newTotal = Number(settings.total_fund) - amount;
+  await supabase.from('settings').update({ total_fund: newTotal }).eq('id', 1);
+  alert('Withdrawn successfully!');
+  document.getElementById('withdrawAmount').value = '';
   render();
 }
 
