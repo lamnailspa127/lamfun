@@ -13,12 +13,9 @@
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #fffbeb; }
   .card { background: white; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
-  input[type="date"] {
-    height: 44px;
-    text-align: center;
-    font-size: 16px;
-  }
+  input[type="date"] { height: 44px; text-align: center; font-size: 16px; }
   .report-bg { background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); }
+  .report-row { padding: 6px 0; font-size: 13px; }
 </style>
 </head>
 <body>
@@ -193,12 +190,11 @@ async function render() {
         <p class="text-4xl font-bold">${money(s.total_fund)}</p>
       </div>
 
-      <!-- Team Report Button -->
       <div class="card p-4 mb-4">
         <button id="openReportBtn" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-white py-4 rounded-xl font-semibold text-lg">
           Open Team Report
         </button>
-        <p class="text-xs text-gray-400 text-center mt-2">One-page report for screenshot & sharing</p>
+        <p class="text-xs text-gray-400 text-center mt-2">Compact report for 24 staff</p>
       </div>
 
       <div class="card p-4 mb-4">
@@ -211,7 +207,6 @@ async function render() {
         </div>
       </div>
 
-      <!-- Manual Commission Entry -->
       <div class="card p-4 mb-4 bg-blue-50">
         <h3 class="font-semibold mb-3 text-blue-800">Add Commission Manually</h3>
         <select id="manualStaff" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
@@ -244,7 +239,7 @@ async function render() {
               <div class="flex justify-between items-center cursor-pointer staff-row" data-id="${e.id}">
                 <div>
                   <div class="font-medium">${e.name}</div>
-                  <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}% • Started ${e.startDate ? formatDate(e.startDate) : '—'}</div>
+                  <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}%</div>
                 </div>
                 <div class="font-semibold">${money(e.contribution)}</div>
               </div>
@@ -285,46 +280,65 @@ async function render() {
     });
   } else if (currentView === 'report') {
     const { stats, settings: s } = await getEmployeeStats();
-    const today = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const sorted = [...stats].sort((a, b) => b.contribution - a.contribution);
 
+    // Split into two columns for compact layout
+    const half = Math.ceil(sorted.length / 2);
+    const left = sorted.slice(0, half);
+    const right = sorted.slice(half);
+
     app.innerHTML = `
-      <div class="report-bg -mx-4 -mt-4 px-5 py-6 min-h-screen">
-        <div class="text-center mb-6">
-          <div class="text-5xl mb-2">🎉</div>
-          <h1 class="text-2xl font-bold text-amber-900">LAMFUN Team Report</h1>
-          <p class="text-sm text-amber-700">${today}</p>
+      <div class="report-bg -mx-4 -mt-4 px-4 py-4 min-h-screen">
+        <div class="text-center mb-3">
+          <div class="text-3xl">🎉</div>
+          <h1 class="text-xl font-bold text-amber-900">LAMFUN Team Report</h1>
+          <p class="text-xs text-amber-700">${today}</p>
         </div>
 
-        <div class="card p-6 mb-5 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg">
-          <p class="text-sm opacity-90 uppercase tracking-wider">Total Fund</p>
-          <p class="text-5xl font-bold mt-1">${money(s.total_fund)}</p>
-          <p class="text-sm mt-2 opacity-90">Shared reward fund</p>
+        <div class="card p-4 mb-3 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
+          <p class="text-xs opacity-90 uppercase tracking-wider">Total Fund</p>
+          <p class="text-3xl font-bold mt-0.5">${money(s.total_fund)}</p>
         </div>
 
-        <div class="card p-4 mb-5">
-          <h3 class="font-semibold text-amber-900 mb-3 text-center">Team Contributions</h3>
-          ${sorted.map(e => `
-            <div class="flex justify-between items-center py-3 border-b last:border-0">
-              <div>
-                <div class="font-medium">${e.name}</div>
-                <div class="text-xs text-gray-500">${e.weeks} weeks</div>
-              </div>
-              <div class="text-right">
-                <div class="font-semibold">${money(e.contribution)}</div>
-                <div class="text-xs text-amber-600">${e.percent.toFixed(1)}%</div>
-              </div>
-            </div>`).join('') || '<p class="text-center text-gray-400 py-4">No data yet</p>'}
+        <div class="card p-3 mb-3">
+          <h3 class="font-semibold text-amber-900 mb-2 text-center text-sm">Team Contributions</h3>
+          <div class="grid grid-cols-2 gap-x-3">
+            <div>
+              ${left.map(e => `
+                <div class="report-row flex justify-between items-center border-b border-gray-100">
+                  <div>
+                    <div class="font-medium leading-tight">${e.name}</div>
+                    <div class="text-[10px] text-gray-400">${e.weeks}w</div>
+                  </div>
+                  <div class="text-right">
+                    <div class="font-semibold text-xs">${money(e.contribution)}</div>
+                    <div class="text-[10px] text-amber-600">${e.percent.toFixed(1)}%</div>
+                  </div>
+                </div>`).join('')}
+            </div>
+            <div>
+              ${right.map(e => `
+                <div class="report-row flex justify-between items-center border-b border-gray-100">
+                  <div>
+                    <div class="font-medium leading-tight">${e.name}</div>
+                    <div class="text-[10px] text-gray-400">${e.weeks}w</div>
+                  </div>
+                  <div class="text-right">
+                    <div class="font-semibold text-xs">${money(e.contribution)}</div>
+                    <div class="text-[10px] text-amber-600">${e.percent.toFixed(1)}%</div>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
         </div>
 
-        <div class="card p-4 text-center text-sm text-amber-800">
-          <p class="font-medium">Unlock Dates</p>
-          <p class="mt-1">October 17 & March 14</p>
-          <p class="text-xs text-gray-500 mt-2">12+ weeks required to unlock</p>
+        <div class="card p-2 text-center text-xs text-amber-800">
+          Unlock: Oct 17 & Mar 14 • 12+ weeks required
         </div>
 
-        <div class="text-center mt-6">
-          <button id="backFromReport" class="text-sm text-gray-500 underline">Back to Admin</button>
+        <div class="text-center mt-3">
+          <button id="backFromReport" class="text-xs text-gray-500 underline">Back to Admin</button>
         </div>
       </div>`;
 
