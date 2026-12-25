@@ -1,0 +1,17 @@
+{
+  "name": "LAMFUN",
+  "short_name": "LAMFUN",
+  "description": "Fund & Fun for Everyone",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFF7ED",
+  "theme_color": "#F59E0B",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
