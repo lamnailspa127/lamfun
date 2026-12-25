@@ -2,50 +2,80 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LAMFUN</title>
-<link rel="manifest" href="/manifest.json">
-<link rel="apple-touch-icon" href="/icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="LAMFUN">
-<meta name="theme-color" content="#F59E0B">
 <script src="https://cdn.tailwindcss.com"></script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: #fffbeb; }
   .card { background: white; border-radius: 16px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
-  input, select { font-size: 16px; }
+  input[type="date"] {
+    height: 44px;
+    text-align: center;
+    font-size: 16px;
+  }
 </style>
 </head>
-<body class="bg-gradient-to-br from-amber-50 to-orange-50 min-h-screen">
-<div id="app" class="max-w-md mx-auto p-4 pb-20"></div>
+<body>
+<div id="app" class="max-w-md mx-auto p-4 pb-24">
+  <div class="text-center pt-20 text-amber-600 text-lg">Loading LAMFUN...</div>
+</div>
 
-<script>
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
 const SUPABASE_URL = 'https://mrbnbyhtvaiodlbotmcl.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1yYm5ieWh0dmFpb2RsYm90bWNsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgxMTg5NzgsImV4cCI6MjExMzY5NDk3OH0.Iuh1w-JUm_woaBLEtr6_375w_yNCZcnAdVNmASqZq-w';
-const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 let currentView = 'login';
 let currentEmp = null;
 let viewingStaffId = null;
+let pendingEmpId = null;
 
-function money(n) { return '$' + Number(n||0).toLocaleString('en-CA', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function money(n) {
+  return '$' + Number(n || 0).toLocaleString('en-CA', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function formatDate(d) {
+  if (!d) return '';
+  const date = new Date(d);
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
 
 function getWeekRange(dateStr) {
-  const d = new Date(dateStr);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  const start = new Date(d.setDate(diff));
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  const opts = { month: 'short', day: 'numeric' };
-  return start.toLocaleDateString('en-US', opts) + ' – ' + end.toLocaleDateString('en-US', opts);
+  const date = new Date(dateStr);
+  const day = date.getDay();
+  const diff = date.getDate() - day + (day === 0 ? -6 : 1);
+  const monday = new Date(date.setDate(diff));
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return `${formatDate(monday)} – ${formatDate(sunday)}`;
 }
 
 async function loadSettings() {
-  const { data } = await supabase.from('settings').select('*').eq('id', 1).single();
-  return data || { total_fund: 0, current_percent: 2.5, admin_password: 'admin123' };
+  try {
+    const { data } = await supabase.from('settings').select('*').eq('id', 1).single();
+    return data || { total_fund: 0, current_percent: 2.5, admin_password: 'admin123' };
+  } catch (e) {
+    return { total_fund: 0, current_percent: 2.5, admin_password: 'admin123' };
+  }
+}
+
+async function getEmployeeStats() {
+  const { data: employees } = await supabase.from('employees').select('*').order('name');
+  const { data: submissions } = await supabase.from('submissions').select('*').eq('status', 'approved');
+  const settings = await loadSettings();
+  
+  const stats = (employees || []).map(emp => {
+    const empSubs = (submissions || []).filter(s => s.employee_id === emp.id);
+    const weeks = empSubs.length;
+    const contribution = empSubs.reduce((sum, s) => sum + (Number(s.approved_amount || 0) * settings.current_percent / 100), 0);
+    const percent = settings.total_fund > 0 ? (contribution / settings.total_fund * 100) : 0;
+    const startDate = empSubs.length ? empSubs.reduce((min, s) => s.created_at < min ? s.created_at : min, empSubs[0].created_at) : null;
+    return { ...emp, weeks, contribution, percent, startDate };
+  });
+  return { stats, settings };
 }
 
 async function render() {
@@ -53,190 +83,315 @@ async function render() {
   const settings = await loadSettings();
 
   if (currentView === 'login') {
-    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    const { data: employees } = await supabase.from('employees').select('id, name').order('name');
     app.innerHTML = `
-      <div class="text-center pt-10">
-        <img src="/icon.png" class="w-24 h-24 mx-auto rounded-3xl mb-4 shadow-lg">
+      <div class="text-center pt-12">
+        <div class="text-6xl mb-3">🎉</div>
         <h1 class="text-3xl font-bold text-amber-800">LAMFUN</h1>
-        <p class="text-amber-600 mb-8">Fund & Fun for Everyone</p>
+        <p class="text-amber-600 mb-2">Fund & Fun for Everyone</p>
+        <p class="text-xs text-amber-500 mb-6">Unlock dates: Oct 17 & Mar 14</p>
         <div class="card p-6">
           <p class="text-sm text-gray-500 mb-3">Select your name</p>
-          <select id="empSelect" class="w-full border rounded-xl px-4 py-3 mb-3 bg-white">
+          <select id="empSelect" class="w-full border rounded-xl px-4 py-3 mb-4 text-lg">
             <option value="">-- Choose your name --</option>
-            ${(employees||[]).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+            ${(employees || []).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
           </select>
-          <input id="empPass" type="password" placeholder="Your password" class="w-full border rounded-xl px-4 py-3 mb-4">
-          <button onclick="loginEmployee()" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Enter</button>
+          <button id="empBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Continue</button>
           <div class="mt-8 pt-6 border-t">
             <input id="adminPass" type="password" placeholder="Admin password" class="w-full border rounded-xl px-4 py-3 mb-3">
-            <button onclick="loginAdmin()" class="w-full bg-gray-800 text-white py-3 rounded-xl font-semibold">Admin Login</button>
+            <button id="adminBtn" class="w-full bg-gray-800 text-white py-3 rounded-xl font-semibold">Admin Login</button>
           </div>
         </div>
       </div>`;
-  }
-  else if (currentView === 'employee' && currentEmp) {
-    const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', currentEmp.id).eq('status', 'approved').order('created_at', {ascending: false});
-    const weeks = (subs||[]).length;
-    const myContrib = (subs||[]).reduce((sum, s) => sum + (Number(s.approved_amount) * settings.current_percent / 100), 0);
+    document.getElementById('empBtn').onclick = startEmployeeLogin;
+    document.getElementById('adminBtn').onclick = loginAdmin;
+  } else if (currentView === 'setPassword') {
+    app.innerHTML = `
+      <div class="text-center pt-12">
+        <h2 class="text-2xl font-bold text-amber-800 mb-2">Create Your Password</h2>
+        <p class="text-sm text-gray-500 mb-6">This keeps your data private</p>
+        <div class="card p-6">
+          <input id="newPass" type="password" placeholder="Create password" class="w-full border rounded-xl px-4 py-3 mb-3">
+          <input id="confirmPass" type="password" placeholder="Confirm password" class="w-full border rounded-xl px-4 py-3 mb-4">
+          <button id="savePassBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Save Password</button>
+          <button id="backLogin" class="w-full mt-3 text-sm text-gray-500">Back</button>
+        </div>
+      </div>`;
+    document.getElementById('savePassBtn').onclick = saveNewPassword;
+    document.getElementById('backLogin').onclick = () => { currentView = 'login'; render(); };
+  } else if (currentView === 'enterPassword') {
+    app.innerHTML = `
+      <div class="text-center pt-12">
+        <h2 class="text-2xl font-bold text-amber-800 mb-6">Enter Password</h2>
+        <div class="card p-6">
+          <input id="empPass" type="password" placeholder="Your password" class="w-full border rounded-xl px-4 py-3 mb-4">
+          <button id="loginEmpBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Login</button>
+          <button id="backLogin" class="w-full mt-3 text-sm text-gray-500">Back</button>
+        </div>
+      </div>`;
+    document.getElementById('loginEmpBtn').onclick = checkEmployeePassword;
+    document.getElementById('backLogin').onclick = () => { currentView = 'login'; render(); };
+  } else if (currentView === 'employee' && currentEmp) {
+    const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', currentEmp.id).eq('status', 'approved').order('created_at', { ascending: true });
+    const weeks = (subs || []).length;
+    const myContrib = (subs || []).reduce((sum, s) => sum + (Number(s.approved_amount || 0) * settings.current_percent / 100), 0);
     const pct = settings.total_fund > 0 ? (myContrib / settings.total_fund * 100).toFixed(1) : '0.0';
-    const startDate = currentEmp.created_at ? new Date(currentEmp.created_at).toLocaleDateString() : '—';
+    const startDate = subs && subs.length ? formatDate(subs[0].created_at) : '—';
 
     app.innerHTML = `
       <div class="flex justify-between items-center mb-5">
         <div>
-          <h1 class="text-2xl font-bold text-amber-800">LAMFUN</h1>
+          <h1 class="text-2xl font-bold text-amber-800">LAMFUN 🎉</h1>
           <p class="text-sm text-amber-600">Hi, ${currentEmp.name}</p>
         </div>
-        <button onclick="logout()" class="text-sm text-gray-500">Logout</button>
+        <button id="logoutBtn" class="text-sm text-gray-500">Logout</button>
       </div>
       <div class="card p-6 mb-4 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
         <p class="text-sm opacity-90">Total Fund</p>
         <p class="text-4xl font-bold mt-1">${money(settings.total_fund)}</p>
         <p class="text-sm mt-2">Your share: ${pct}%</p>
       </div>
-      <div class="card p-5 mb-4">
-        <div class="flex justify-between text-sm text-gray-500">
-          <span>Weeks joined</span>
-          <span>Started</span>
-        </div>
-        <div class="flex justify-between items-end mt-1">
+      <div class="grid grid-cols-2 gap-3 mb-4">
+        <div class="card p-4 text-center">
+          <p class="text-xs text-gray-500">Weeks joined</p>
           <p class="text-2xl font-semibold">${weeks}</p>
-          <p class="text-sm">${startDate}</p>
         </div>
-        <p class="text-xs mt-2 ${weeks>=12?'text-green-600':'text-amber-600'}">
-          ${weeks>=12 ? 'Eligible for next unlock' : 'Need 12 weeks to unlock'}
-        </p>
+        <div class="card p-4 text-center">
+          <p class="text-xs text-gray-500">Started</p>
+          <p class="text-lg font-semibold">${startDate}</p>
+        </div>
+      </div>
+      <div class="card p-4 mb-4 bg-amber-50 text-center">
+        <p class="text-xs text-amber-700">Next unlock: <strong>October 17</strong> & <strong>March 14</strong></p>
+        <p class="text-xs mt-1 ${weeks >= 12 ? 'text-green-600' : 'text-amber-600'}">${weeks >= 12 ? 'You are eligible' : 'Need 12 weeks to unlock'}</p>
       </div>
       <div class="card p-5">
         <h3 class="font-semibold mb-3">Submit This Week's Commission</h3>
-        <input id="amt" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-4 py-3 mb-3">
-        <button onclick="submitComm()" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Submit to Admin</button>
-      </div>
-      <div class="card p-5 mt-4">
-        <h3 class="font-semibold mb-3">Your History</h3>
-        ${(subs||[]).slice(0,8).map(s => `
-          <div class="flex justify-between text-sm py-2 border-b">
-            <span>${getWeekRange(s.created_at)}</span>
-            <span class="font-medium">${money(s.approved_amount)}</span>
-          </div>`).join('') || '<p class="text-sm text-gray-400">No approved yet</p>'}
+        <input id="amt" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-4 py-3 mb-3 text-lg">
+        <button id="submitBtn" class="w-full bg-amber-500 text-white py-3 rounded-xl font-semibold">Submit to Admin</button>
       </div>`;
-  }
-  else if (currentView === 'admin') {
-    const { data: employees } = await supabase.from('employees').select('*').order('name');
+    document.getElementById('logoutBtn').onclick = logout;
+    document.getElementById('submitBtn').onclick = submitComm;
+  } else if (currentView === 'admin') {
+    const { stats, settings: s } = await getEmployeeStats();
     const { data: pending } = await supabase.from('submissions').select('*, employees(name)').eq('status', 'pending');
+    const { data: allEmps } = await supabase.from('employees').select('id, name').order('name');
 
     app.innerHTML = `
       <div class="flex justify-between items-center mb-4">
         <h1 class="text-2xl font-bold text-amber-800">LAMFUN Admin</h1>
-        <button onclick="logout()" class="text-sm text-gray-500">Logout</button>
+        <button id="logoutBtn" class="text-sm text-gray-500">Logout</button>
       </div>
       <div class="card p-5 mb-4 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white">
         <p class="text-sm opacity-90">Total Fund</p>
-        <p class="text-4xl font-bold">${money(settings.total_fund)}</p>
+        <p class="text-4xl font-bold">${money(s.total_fund)}</p>
       </div>
       <div class="card p-4 mb-4">
         <div class="flex justify-between items-center text-sm">
           <span>Hidden % this week</span>
           <div class="flex gap-2">
-            <input id="pct" type="number" step="0.1" value="${settings.current_percent}" class="w-20 border rounded px-2 py-1 text-right">
-            <button onclick="savePct()" class="bg-gray-800 text-white px-3 py-1 rounded text-xs">Save</button>
+            <input id="pct" type="number" step="0.1" value="${s.current_percent}" class="w-20 border rounded px-2 py-1 text-right">
+            <button id="savePctBtn" class="bg-gray-800 text-white px-3 py-1 rounded text-xs">Save</button>
           </div>
         </div>
       </div>
 
-      <!-- Manual Commission -->
+      <!-- Manual Commission Entry -->
       <div class="card p-4 mb-4 bg-blue-50">
-        <h3 class="font-semibold mb-2 text-blue-800">Add Commission Manually</h3>
+        <h3 class="font-semibold mb-3 text-blue-800">Add Commission Manually</h3>
         <select id="manualStaff" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
           <option value="">Select staff</option>
-          ${(employees||[]).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
+          ${(allEmps || []).map(e => `<option value="${e.id}">${e.name}</option>`).join('')}
         </select>
-        <input id="manualAmount" type="number" placeholder="Amount (CAD)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
-        <input id="manualDate" type="date" class="w-full border rounded-xl px-3 py-2.5 mb-3 text-sm bg-white text-center">
-        <button onclick="addManualCommission()" class="w-full bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold">Add Commission</button>
+        <input id="manualAmount" type="number" placeholder="Commission amount (CAD)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
+        <div class="flex justify-center mb-3">
+          <input id="manualDate" type="date" class="border rounded-xl px-4 py-2 text-sm bg-white" style="width: 180px; text-align: center;">
+        </div>
+        <button id="addManualBtn" class="w-full bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold">Add Commission</button>
       </div>
 
       <div class="card p-4 mb-4">
-        <h3 class="font-semibold mb-2">Pending</h3>
-        ${(pending||[]).length ? (pending||[]).map(s => `
+        <h3 class="font-semibold mb-2">Pending Submissions</h3>
+        ${(pending || []).map(sub => `
           <div class="bg-amber-50 p-3 rounded-xl mb-2">
-            <div class="flex justify-between text-sm"><span>${s.employees?.name}</span><span>${money(s.amount)}</span></div>
+            <div class="flex justify-between text-sm"><span>${sub.employees?.name || 'Unknown'}</span><span>${money(sub.amount)}</span></div>
             <div class="flex gap-2 mt-2">
-              <button onclick="approve('${s.id}', ${s.amount})" class="flex-1 bg-green-500 text-white text-xs py-1.5 rounded-lg">Approve</button>
-              <button onclick="adjust('${s.id}')" class="flex-1 bg-blue-500 text-white text-xs py-1.5 rounded-lg">Adjust</button>
+              <button class="approveBtn flex-1 bg-green-500 text-white text-xs py-1.5 rounded-lg" data-id="${sub.id}" data-amt="${sub.amount}">Approve</button>
+              <button class="adjustBtn flex-1 bg-blue-500 text-white text-xs py-1.5 rounded-lg" data-id="${sub.id}">Adjust</button>
             </div>
-          </div>`).join('') : '<p class="text-sm text-gray-400 text-center py-3">No pending</p>'}
+          </div>`).join('') || '<p class="text-sm text-gray-400 text-center py-3">No pending</p>'}
       </div>
-
       <div class="card p-4 mb-4">
-        <h3 class="font-semibold mb-2">Staff</h3>
-        ${(employees||[]).map(e => `
-          <div class="flex justify-between items-center py-2 border-b text-sm">
-            <div class="font-medium cursor-pointer" onclick="viewStaff('${e.id}')">${e.name}</div>
-            <div class="flex gap-2">
-              <button onclick="viewStaff('${e.id}')" class="text-xs text-blue-500">View</button>
-              <button onclick="resetStaffPassword('${e.id}')" class="text-xs text-gray-500">Reset Pass</button>
-            </div>
-          </div>`).join('') || '<p class="text-sm text-gray-400">None yet</p>'}
+        <h3 class="font-semibold mb-3">Staff</h3>
+        <div class="space-y-2">
+          ${stats.map(e => `
+            <div class="border rounded-xl p-3 text-sm">
+              <div class="flex justify-between items-center cursor-pointer staff-row" data-id="${e.id}">
+                <div>
+                  <div class="font-medium">${e.name}</div>
+                  <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}% • Started ${e.startDate ? formatDate(e.startDate) : '—'}</div>
+                </div>
+                <div class="font-semibold">${money(e.contribution)}</div>
+              </div>
+              <div class="mt-2 text-right">
+                <button class="resetPass text-xs text-orange-500" data-id="${e.id}" data-name="${e.name}">Reset Password</button>
+              </div>
+            </div>`).join('') || '<p class="text-sm text-gray-400">No staff yet</p>'}
+        </div>
         <div class="mt-3 flex gap-2">
           <input id="newEmpName" placeholder="New staff name" class="flex-1 border rounded-xl px-3 py-2 text-sm">
-          <button onclick="addEmp()" class="bg-amber-500 text-white px-4 rounded-xl text-sm">Add</button>
+          <button id="addEmpBtn" class="bg-amber-500 text-white px-4 py-2 rounded-xl text-sm font-semibold">Add</button>
         </div>
       </div>
-
       <div class="card p-4">
-        <button onclick="changePassword()" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Admin Password</button>
-        <button onclick="showUnlock()" class="w-full bg-purple-600 text-white py-3 rounded-xl font-semibold">Prepare Unlock (Oct 17 / Mar 14)</button>
+        <button id="changePassBtn" class="w-full bg-gray-700 text-white py-2.5 rounded-xl text-sm mb-2">Change Admin Password</button>
+        <button id="unlockBtn" class="w-full bg-purple-600 text-white py-3 rounded-xl font-semibold">Run 50% Unlock</button>
       </div>`;
-  }
-  else if (currentView === 'staffDetail' && viewingStaffId) {
+
+    document.getElementById('logoutBtn').onclick = logout;
+    document.getElementById('savePctBtn').onclick = savePct;
+    document.getElementById('addEmpBtn').onclick = addEmp;
+    document.getElementById('changePassBtn').onclick = changePassword;
+    document.getElementById('unlockBtn').onclick = showUnlock;
+    document.getElementById('addManualBtn').onclick = addManualCommission;
+
+    document.querySelectorAll('.approveBtn').forEach(btn => {
+      btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
+    });
+    document.querySelectorAll('.adjustBtn').forEach(btn => {
+      btn.onclick = () => adjust(btn.dataset.id);
+    });
+    document.querySelectorAll('.staff-row').forEach(row => {
+      row.onclick = () => { viewingStaffId = row.dataset.id; currentView = 'staffDetail'; render(); };
+    });
+    document.querySelectorAll('.resetPass').forEach(btn => {
+      btn.onclick = (e) => { e.stopPropagation(); resetStaffPassword(btn.dataset.id, btn.dataset.name); };
+    });
+  } else if (currentView === 'staffDetail' && viewingStaffId) {
     const { data: emp } = await supabase.from('employees').select('*').eq('id', viewingStaffId).single();
-    const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', viewingStaffId).eq('status', 'approved').order('created_at', {ascending: false});
-    const settings = await loadSettings();
-    const totalContrib = (subs||[]).reduce((sum, s) => sum + Number(s.approved_amount) * settings.current_percent / 100, 0);
+    const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', viewingStaffId).eq('status', 'approved').order('created_at', { ascending: false });
+    const settingsNow = await loadSettings();
 
     app.innerHTML = `
-      <div class="flex items-center mb-4">
-        <button onclick="currentView='admin'; render()" class="text-amber-600 mr-3">← Back</button>
-        <h1 class="text-xl font-bold">${emp?.name || ''}</h1>
+      <div class="flex justify-between items-center mb-4">
+        <h1 class="text-xl font-bold text-amber-800">${emp?.name || 'Staff'}</h1>
+        <button id="backBtn" class="text-sm text-gray-500">← Back</button>
       </div>
-      <div class="card p-4 mb-4">
-        <p class="text-sm text-gray-500">Total contribution to fund</p>
-        <p class="text-2xl font-bold">${money(totalContrib)}</p>
-        <p class="text-sm mt-1">${(subs||[]).length} weeks</p>
+      <div class="card p-4 mb-4 text-center">
+        <p class="text-sm text-gray-500">Total contribution</p>
+        <p class="text-2xl font-bold">${money((subs||[]).reduce((s, x) => s + Number(x.approved_amount||0) * settingsNow.current_percent / 100, 0))}</p>
+        <p class="text-xs text-gray-400">${(subs||[]).length} weeks</p>
       </div>
-      <div class="card p-4">
-        <h3 class="font-semibold mb-3">Weekly Commissions</h3>
-        ${(subs||[]).map(s => `
-          <div class="flex justify-between items-center py-2 border-b text-sm">
-            <div>
-              <div>${getWeekRange(s.created_at)}</div>
-              <div class="text-xs text-gray-400">${new Date(s.created_at).toLocaleDateString()}</div>
+      <div class="mb-4 text-center">
+        <button id="resetHere" class="text-sm text-orange-500 underline">Reset this staff's password</button>
+      </div>
+      <div class="space-y-2">
+        ${(subs || []).map(sub => `
+          <div class="card p-3">
+            <div class="flex justify-between items-center">
+              <div>
+                <div class="font-medium text-sm">${getWeekRange(sub.created_at)}</div>
+                <div class="text-xs text-gray-500">${formatDate(sub.created_at)}</div>
+              </div>
+              <div class="text-right">
+                <div class="font-semibold">${money(sub.approved_amount)}</div>
+                <div class="flex gap-2 mt-1 justify-end">
+                  <button class="editWeek text-xs text-blue-500" data-id="${sub.id}" data-amt="${sub.approved_amount}">Edit</button>
+                  <button class="delWeek text-xs text-red-500" data-id="${sub.id}" data-amt="${sub.approved_amount}">Delete</button>
+                </div>
+              </div>
             </div>
-            <div class="flex items-center gap-2">
-              <span class="font-medium">${money(s.approved_amount)}</span>
-              <button onclick="deleteWeek('${s.id}', ${s.approved_amount})" class="text-red-500 text-xs">Delete</button>
-            </div>
-          </div>`).join('') || '<p class="text-sm text-gray-400">No records</p>'}
+          </div>`).join('') || '<p class="text-center text-gray-400 py-6">No weeks yet</p>'}
       </div>`;
+
+    document.getElementById('backBtn').onclick = () => { currentView = 'admin'; viewingStaffId = null; render(); };
+    document.getElementById('resetHere').onclick = () => resetStaffPassword(viewingStaffId, emp?.name);
+    document.querySelectorAll('.editWeek').forEach(btn => {
+      btn.onclick = () => editWeek(btn.dataset.id, parseFloat(btn.dataset.amt));
+    });
+    document.querySelectorAll('.delWeek').forEach(btn => {
+      btn.onclick = () => deleteWeek(btn.dataset.id, parseFloat(btn.dataset.amt));
+    });
+  } else if (currentView === 'unlock') {
+    const { stats, settings: s } = await getEmployeeStats();
+    const qualified = stats.filter(e => e.weeks >= 12 && e.contribution > 0);
+    const totalQualified = qualified.reduce((sum, e) => sum + e.contribution, 0);
+    const unlockPool = Number(s.total_fund) * 0.5;
+
+    app.innerHTML = `
+      <div class="flex justify-between items-center mb-4">
+        <h1 class="text-xl font-bold text-amber-800">50% Unlock</h1>
+        <button id="backBtn" class="text-sm text-gray-500">Back</button>
+      </div>
+      <div class="card p-4 mb-4 text-center bg-purple-50">
+        <p class="text-sm">Unlock pool (50%)</p>
+        <p class="text-2xl font-bold text-purple-700">${money(unlockPool)}</p>
+        <p class="text-xs text-gray-500 mt-1">Only staff with ≥12 weeks</p>
+      </div>
+      <div class="space-y-2 mb-4">
+        ${qualified.length ? qualified.map(e => {
+          const share = totalQualified > 0 ? (e.contribution / totalQualified) * unlockPool : 0;
+          return `
+            <div class="card p-3 flex justify-between items-center">
+              <div>
+                <div class="font-medium">${e.name}</div>
+                <div class="text-xs text-gray-500">${e.weeks} weeks • ${e.percent.toFixed(1)}%</div>
+              </div>
+              <div class="text-right">
+                <div class="font-semibold text-green-600">${money(share)}</div>
+                <button class="payBtn text-xs bg-green-500 text-white px-3 py-1 rounded mt-1" data-share="${share}">Approve & Pay</button>
+              </div>
+            </div>`;
+        }).join('') : '<p class="text-center text-gray-400 py-6">No qualified staff yet</p>'}
+      </div>
+      <button id="backBtn2" class="w-full border py-2 rounded-xl text-sm">Back to Admin</button>`;
+
+    document.getElementById('backBtn').onclick = () => { currentView = 'admin'; render(); };
+    document.getElementById('backBtn2').onclick = () => { currentView = 'admin'; render(); };
+    document.querySelectorAll('.payBtn').forEach(btn => {
+      btn.onclick = () => payStaff(parseFloat(btn.dataset.share));
+    });
   }
 }
 
-async function loginEmployee() {
+async function startEmployeeLogin() {
   const id = document.getElementById('empSelect').value;
-  const pass = document.getElementById('empPass').value;
-  if (!id) return alert('Select your name');
-  const { data } = await supabase.from('employees').select('*').eq('id', id).single();
-  if (!data) return alert('Not found');
-  if (data.password && data.password !== pass) return alert('Wrong password');
-  if (!data.password && pass) {
-    // first time set
-    await supabase.from('employees').update({ password: pass }).eq('id', id);
-    data.password = pass;
+  if (!id) return alert('Please select your name');
+  const { data } = await supabase.from('employees').select('id, name, password').eq('id', id).single();
+  pendingEmpId = id;
+  if (!data.password) {
+    currentView = 'setPassword';
+  } else {
+    currentView = 'enterPassword';
   }
+  render();
+}
+
+async function saveNewPassword() {
+  const p1 = document.getElementById('newPass').value;
+  const p2 = document.getElementById('confirmPass').value;
+  if (!p1 || p1.length < 4) return alert('Password must be at least 4 characters');
+  if (p1 !== p2) return alert('Passwords do not match');
+  const { error } = await supabase.from('employees').update({ password: p1 }).eq('id', pendingEmpId);
+  if (error) return alert('Error saving password');
+  const { data } = await supabase.from('employees').select('*').eq('id', pendingEmpId).single();
   currentEmp = data;
   currentView = 'employee';
+  pendingEmpId = null;
   render();
+}
+
+async function checkEmployeePassword() {
+  const pass = document.getElementById('empPass').value;
+  const { data } = await supabase.from('employees').select('*').eq('id', pendingEmpId).single();
+  if (data.password === pass) {
+    currentEmp = data;
+    currentView = 'employee';
+    pendingEmpId = null;
+    render();
+  } else {
+    alert('Wrong password');
+  }
 }
 
 async function loginAdmin() {
@@ -248,95 +403,143 @@ async function loginAdmin() {
   } else alert('Wrong password');
 }
 
-function logout() { currentView = 'login'; currentEmp = null; viewingStaffId = null; render(); }
+function logout() {
+  currentView = 'login';
+  currentEmp = null;
+  viewingStaffId = null;
+  pendingEmpId = null;
+  render();
+}
 
 async function submitComm() {
   const amt = parseFloat(document.getElementById('amt').value);
-  if (!amt || amt <= 0) return alert('Enter valid amount');
+  if (!amt || amt <= 0) return alert('Enter a valid amount');
   await supabase.from('submissions').insert({ employee_id: currentEmp.id, amount: amt, status: 'pending' });
-  alert('Submitted for approval!');
+  alert('Submitted to admin!');
   render();
-}
-
-async function approve(id, amount) {
-  const settings = await loadSettings();
-  await supabase.from('submissions').update({ status: 'approved', approved_amount: amount }).eq('id', id);
-  const add = amount * settings.current_percent / 100;
-  await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + add }).eq('id', 1);
-  render();
-}
-
-async function adjust(id) {
-  const n = prompt('Correct amount:');
-  if (n && !isNaN(n)) await approve(id, parseFloat(n));
 }
 
 async function addManualCommission() {
   const staffId = document.getElementById('manualStaff').value;
   const amount = parseFloat(document.getElementById('manualAmount').value);
   const date = document.getElementById('manualDate').value;
-  if (!staffId || !amount || amount <= 0) return alert('Select staff and enter amount');
+  if (!staffId) return alert('Select a staff');
+  if (!amount || amount <= 0) return alert('Enter a valid amount');
+  if (!date) return alert('Select a date');
+
   const settings = await loadSettings();
-  const insertData = { employee_id: staffId, amount, approved_amount: amount, status: 'approved' };
-  if (date) insertData.created_at = date + 'T12:00:00';
-  await supabase.from('submissions').insert(insertData);
-  const add = amount * settings.current_percent / 100;
+  const createdAt = new Date(date).toISOString();
+
+  const { error } = await supabase.from('submissions').insert({
+    employee_id: staffId,
+    amount: amount,
+    approved_amount: amount,
+    status: 'approved',
+    created_at: createdAt
+  });
+
+  if (error) return alert('Error: ' + error.message);
+
+  const add = amount * (settings.current_percent / 100);
   await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + add }).eq('id', 1);
-  alert('Added!');
+
+  alert('Commission added successfully!');
+  document.getElementById('manualAmount').value = '';
+  document.getElementById('manualDate').value = '';
   render();
+}
+
+async function approve(id, amount) {
+  const settings = await loadSettings();
+  await supabase.from('submissions').update({ status: 'approved', approved_amount: amount }).eq('id', id);
+  const add = amount * (settings.current_percent / 100);
+  await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + add }).eq('id', 1);
+  render();
+}
+
+async function adjust(id) {
+  const n = prompt('Enter correct amount:');
+  if (n && !isNaN(n)) {
+    const amount = parseFloat(n);
+    const settings = await loadSettings();
+    await supabase.from('submissions').update({ status: 'approved', approved_amount: amount }).eq('id', id);
+    const add = amount * (settings.current_percent / 100);
+    await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + add }).eq('id', 1);
+    render();
+  }
 }
 
 async function savePct() {
   const p = parseFloat(document.getElementById('pct').value);
   if (p > 0) {
     await supabase.from('settings').update({ current_percent: p }).eq('id', 1);
-    alert('Updated');
+    alert('Percentage updated');
     render();
   }
 }
 
 async function addEmp() {
-  const name = document.getElementById('newEmpName').value.trim();
-  if (!name) return alert('Enter name');
-  await supabase.from('employees').insert({ name });
+  const input = document.getElementById('newEmpName');
+  const name = input.value.trim();
+  if (!name) return alert('Please enter a name');
+  const { error } = await supabase.from('employees').insert({ name });
+  if (error) alert('Error: ' + error.message);
+  else { input.value = ''; render(); }
+}
+
+async function resetStaffPassword(id, name) {
+  if (!confirm(`Reset password for ${name}? They will create a new one next login.`)) return;
+  const { error } = await supabase.from('employees').update({ password: null }).eq('id', id);
+  if (error) alert('Error resetting password');
+  else alert('Password reset. Staff will create a new one next time.');
   render();
 }
 
-async function viewStaff(id) {
-  viewingStaffId = id;
-  currentView = 'staffDetail';
-  render();
+async function editWeek(subId, oldAmount) {
+  const n = prompt('New commission amount:', oldAmount);
+  if (n && !isNaN(n)) {
+    const newAmount = parseFloat(n);
+    const settings = await loadSettings();
+    const diff = (newAmount - oldAmount) * (settings.current_percent / 100);
+    await supabase.from('submissions').update({ approved_amount: newAmount }).eq('id', subId);
+    await supabase.from('settings').update({ total_fund: Number(settings.total_fund) + diff }).eq('id', 1);
+    render();
+  }
 }
 
-async function deleteWeek(id, amount) {
-  if (!confirm('Delete this week?')) return;
+async function deleteWeek(subId, amount) {
+  if (!confirm('Delete this week? It will be removed from the fund.')) return;
   const settings = await loadSettings();
-  await supabase.from('submissions').delete().eq('id', id);
-  const sub = amount * settings.current_percent / 100;
-  await supabase.from('settings').update({ total_fund: Math.max(0, Number(settings.total_fund) - sub) }).eq('id', 1);
+  const deduct = amount * (settings.current_percent / 100);
+  await supabase.from('submissions').delete().eq('id', subId);
+  await supabase.from('settings').update({ total_fund: Math.max(0, Number(settings.total_fund) - deduct) }).eq('id', 1);
   render();
-}
-
-async function resetStaffPassword(id) {
-  if (!confirm('Reset password for this staff? They will set a new one next login.')) return;
-  await supabase.from('employees').update({ password: null }).eq('id', id);
-  alert('Password reset');
 }
 
 async function changePassword() {
   const settings = await loadSettings();
-  const old = prompt('Current admin password:');
-  if (old !== settings.admin_password) return alert('Wrong');
-  const nw = prompt('New password:');
-  if (nw) {
-    await supabase.from('settings').update({ admin_password: nw }).eq('id', 1);
-    alert('Password changed');
+  const oldPass = prompt('Current admin password:');
+  if (oldPass !== settings.admin_password) return alert('Wrong password');
+  const newPass = prompt('New admin password:');
+  if (newPass) {
+    await supabase.from('settings').update({ admin_password: newPass }).eq('id', 1);
+    alert('Admin password changed');
   }
 }
 
-async function showUnlock() {
-  alert('Unlock dates: October 17 and March 14 each year.\n\nStaff with 12+ weeks are eligible. 50% of their share can be unlocked.');
-  // Simple version — you can expand this later
+function showUnlock() {
+  currentView = 'unlock';
+  render();
+}
+
+async function payStaff(share) {
+  if (!confirm(`Pay ${money(share)} and deduct from fund?`)) return;
+  const settings = await loadSettings();
+  const newTotal = Math.max(0, Number(settings.total_fund) - share);
+  await supabase.from('settings').update({ total_fund: newTotal }).eq('id', 1);
+  alert('Paid and deducted from fund.');
+  currentView = 'admin';
+  render();
 }
 
 render();
