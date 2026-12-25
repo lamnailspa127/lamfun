@@ -18,6 +18,7 @@
     text-align: center;
     font-size: 16px;
   }
+  .report-bg { background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%); }
 </style>
 </head>
 <body>
@@ -191,6 +192,15 @@ async function render() {
         <p class="text-sm opacity-90">Total Fund</p>
         <p class="text-4xl font-bold">${money(s.total_fund)}</p>
       </div>
+
+      <!-- Team Report Button -->
+      <div class="card p-4 mb-4">
+        <button id="openReportBtn" class="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-white py-4 rounded-xl font-semibold text-lg">
+          Open Team Report
+        </button>
+        <p class="text-xs text-gray-400 text-center mt-2">One-page report for screenshot & sharing</p>
+      </div>
+
       <div class="card p-4 mb-4">
         <div class="flex justify-between items-center text-sm">
           <span>Hidden % this week</span>
@@ -259,6 +269,7 @@ async function render() {
     document.getElementById('changePassBtn').onclick = changePassword;
     document.getElementById('unlockBtn').onclick = showUnlock;
     document.getElementById('addManualBtn').onclick = addManualCommission;
+    document.getElementById('openReportBtn').onclick = () => { currentView = 'report'; render(); };
 
     document.querySelectorAll('.approveBtn').forEach(btn => {
       btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
@@ -272,6 +283,52 @@ async function render() {
     document.querySelectorAll('.resetPass').forEach(btn => {
       btn.onclick = (e) => { e.stopPropagation(); resetStaffPassword(btn.dataset.id, btn.dataset.name); };
     });
+  } else if (currentView === 'report') {
+    const { stats, settings: s } = await getEmployeeStats();
+    const today = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+    const sorted = [...stats].sort((a, b) => b.contribution - a.contribution);
+
+    app.innerHTML = `
+      <div class="report-bg -mx-4 -mt-4 px-5 py-6 min-h-screen">
+        <div class="text-center mb-6">
+          <div class="text-5xl mb-2">🎉</div>
+          <h1 class="text-2xl font-bold text-amber-900">LAMFUN Team Report</h1>
+          <p class="text-sm text-amber-700">${today}</p>
+        </div>
+
+        <div class="card p-6 mb-5 text-center bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-lg">
+          <p class="text-sm opacity-90 uppercase tracking-wider">Total Fund</p>
+          <p class="text-5xl font-bold mt-1">${money(s.total_fund)}</p>
+          <p class="text-sm mt-2 opacity-90">Shared reward fund</p>
+        </div>
+
+        <div class="card p-4 mb-5">
+          <h3 class="font-semibold text-amber-900 mb-3 text-center">Team Contributions</h3>
+          ${sorted.map(e => `
+            <div class="flex justify-between items-center py-3 border-b last:border-0">
+              <div>
+                <div class="font-medium">${e.name}</div>
+                <div class="text-xs text-gray-500">${e.weeks} weeks</div>
+              </div>
+              <div class="text-right">
+                <div class="font-semibold">${money(e.contribution)}</div>
+                <div class="text-xs text-amber-600">${e.percent.toFixed(1)}%</div>
+              </div>
+            </div>`).join('') || '<p class="text-center text-gray-400 py-4">No data yet</p>'}
+        </div>
+
+        <div class="card p-4 text-center text-sm text-amber-800">
+          <p class="font-medium">Unlock Dates</p>
+          <p class="mt-1">October 17 & March 14</p>
+          <p class="text-xs text-gray-500 mt-2">12+ weeks required to unlock</p>
+        </div>
+
+        <div class="text-center mt-6">
+          <button id="backFromReport" class="text-sm text-gray-500 underline">Back to Admin</button>
+        </div>
+      </div>`;
+
+    document.getElementById('backFromReport').onclick = () => { currentView = 'admin'; render(); };
   } else if (currentView === 'staffDetail' && viewingStaffId) {
     const { data: emp } = await supabase.from('employees').select('*').eq('id', viewingStaffId).single();
     const { data: subs } = await supabase.from('submissions').select('*').eq('employee_id', viewingStaffId).eq('status', 'approved').order('created_at', { ascending: false });
