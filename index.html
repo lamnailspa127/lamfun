@@ -41,7 +41,7 @@ function money(n) {
 function formatDate(d) {
   if (!d) return '';
   const date = new Date(d);
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 function getWeekRange(dateStr) {
@@ -114,7 +114,9 @@ async function render() {
       <div class="card p-4 mb-4 bg-red-50">
         <h3 class="font-semibold mb-2 text-red-800">Withdraw from Fund</h3>
         <input id="withdrawAmount" type="number" placeholder="Amount to withdraw (CAD)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
+        <input id="withdrawNote" type="text" placeholder="Note (e.g. Team dinner, Bowling)" class="w-full border rounded-xl px-3 py-2.5 mb-2 text-sm bg-white">
         <button id="withdrawBtn" class="w-full bg-red-600 text-white py-2.5 rounded-xl text-sm font-semibold">Withdraw</button>
+        <button id="viewHistoryBtn" class="w-full mt-2 text-red-600 text-sm underline">View Withdrawal History</button>
       </div>
 
       <div class="card p-4 mb-4">
@@ -190,6 +192,7 @@ async function render() {
     document.getElementById('addManualBtn').onclick = addManualCommission;
     document.getElementById('openReportBtn').onclick = () => { currentView = 'report'; render(); };
     document.getElementById('withdrawBtn').onclick = withdrawFromFund;
+    document.getElementById('viewHistoryBtn').onclick = () => { currentView = 'withdrawHistory'; render(); };
 
     document.querySelectorAll('.approveBtn').forEach(btn => {
       btn.onclick = () => approve(btn.dataset.id, parseFloat(btn.dataset.amt));
@@ -200,6 +203,33 @@ async function render() {
     document.querySelectorAll('.staff-row').forEach(row => {
       row.onclick = () => { viewingStaffId = row.dataset.id; currentView = 'staffDetail'; render(); };
     });
+  } else if (currentView === 'withdrawHistory') {
+    const { data: withdrawals } = await supabase.from('withdrawals').select('*').order('created_at', { ascending: false });
+    const totalWithdrawn = (withdrawals || []).reduce((sum, w) => sum + Number(w.amount), 0);
+
+    app.innerHTML = `
+      <div class="flex justify-between items-center mb-4">
+        <h1 class="text-xl font-bold text-amber-800">Withdrawal History</h1>
+        <button id="backBtn" class="text-sm text-gray-500">← Back</button>
+      </div>
+      <div class="card p-4 mb-4 text-center bg-red-50">
+        <p class="text-sm text-red-700">Total Withdrawn</p>
+        <p class="text-3xl font-bold text-red-600">${money(totalWithdrawn)}</p>
+      </div>
+      <div class="space-y-2">
+        ${(withdrawals || []).map(w => `
+          <div class="card p-3">
+            <div class="flex justify-between items-start">
+              <div>
+                <div class="font-medium">${w.note || 'No note'}</div>
+                <div class="text-xs text-gray-500">${formatDate(w.created_at)}</div>
+              </div>
+              <div class="font-semibold text-red-600">${money(w.amount)}</div>
+            </div>
+          </div>`).join('') || '<p class="text-center text-gray-400 py-6">No withdrawals yet</p>'}
+      </div>`;
+
+    document.getElementById('backBtn').onclick = () => { currentView = 'admin'; render(); };
   } else if (currentView === 'report') {
     const { stats, settings: s } = await getEmployeeStats();
     const today = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
@@ -364,15 +394,20 @@ function logout() {
 
 async function withdrawFromFund() {
   const amount = parseFloat(document.getElementById('withdrawAmount').value);
+  const note = document.getElementById('withdrawNote').value.trim();
   if (!amount || amount <= 0) return alert('Enter a valid amount');
+  if (!note) return alert('Please enter a note (purpose)');
   const settings = await loadSettings();
   if (amount > Number(settings.total_fund)) return alert('Not enough in fund');
-  if (!confirm(`Withdraw ${money(amount)} from the fund?`)) return;
+  if (!confirm(`Withdraw ${money(amount)} for: ${note}?`)) return;
 
   const newTotal = Number(settings.total_fund) - amount;
   await supabase.from('settings').update({ total_fund: newTotal }).eq('id', 1);
+  await supabase.from('withdrawals').insert({ amount, note });
+
   alert('Withdrawn successfully!');
   document.getElementById('withdrawAmount').value = '';
+  document.getElementById('withdrawNote').value = '';
   render();
 }
 
